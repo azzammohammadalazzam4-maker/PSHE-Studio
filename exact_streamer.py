@@ -22,6 +22,7 @@ import psutil
 import torch
 import torch.nn.functional as F
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+from async_prefetcher import AsyncPrefetcher
 from real_model_adapter import SafetensorsAdapter
 from stability_guardian import StabilityGuardian
 from tree_cell_index import TreeCellIndex
@@ -60,6 +61,7 @@ _TORCH_DTYPES = {
 }
 
 _LAYER_NAME = re.compile(r"(?:^|\.)(?:h|layers)\.(\d+)$")
+_LAYER_TENSOR_NAME = re.compile(r"(?:^|\.)(?:h|layers)\.(\d+)(?:\.|$)")
 _SPARSE_MLP_NAMES = {"down_proj", "dense_4h_to_h"}
 
 
@@ -328,6 +330,7 @@ def make_model(
     skip_threshold: float = 0.015,
     active_column_fraction: float = 0.35,
     guardian: StabilityGuardian | None = None,
+    prefetcher: AsyncPrefetcher | None = None,
 ):
     config = AutoConfig.from_pretrained(str(model_dir), local_files_only=True)
     supported_types = {"bloom", "llama", "qwen2", "qwen2_moe", "mistral"}
@@ -385,6 +388,7 @@ def make_model(
         "total_columns_per_call": 0,
     }
     skip_stats = {"skipped_layers": [], "cosine_deltas": []}
+    layer_ranges = {}
     input_embedding = model.get_input_embeddings()
     input_embedding_name = next(
         name for name, module in model.named_modules()
@@ -446,7 +450,13 @@ def make_model(
             location = tensor_for_module(module_name, parameter_name)
             if tuple(parameter.shape) != location.shape:
                 raise ValueError(f"shape mismatch for {location.name}")
-            locations[parameter_name] = (location, indexed_location(location))
+            data_offset = indexed_location(location)
+            locations[parameter_name] = (location, data_offset)
+            layer_match = _LAYER_TENSOR_NAME.search(module_name)
+            if layer_match:
+                layer_ranges.setdefault(int(layer_match.group(1)), []).append(
+                    (location.source, data_offset, location.data_length)
+                )
 
         if (
             turbo_sparse
@@ -523,6 +533,24 @@ def make_model(
         module.register_forward_pre_hook(load_parameters)
         module.register_forward_hook(release_parameters)
 
+    if prefetcher is not None and layer_ranges:
+        layer_modules = {}
+        for module_name, module in model.named_modules():
+            match = _LAYER_NAME.search(module_name)
+            if match:
+                layer_modules[int(match.group(1))] = module
+        ordered_layers = sorted(layer_ranges)
+        for current_layer, next_layer in zip(ordered_layers, ordered_layers[1:]):
+            module = layer_modules.get(current_layer)
+            if module is None:
+                continue
+            next_ranges = layer_ranges[next_layer]
+
+            def prefetch_next_layer(_module, _inputs, ranges=next_ranges):
+                prefetcher.prefetch_ranges(ranges)
+
+            module.register_forward_pre_hook(prefetch_next_layer)
+
     if guardian:
         for module_name, module in model.named_modules():
             if not _LAYER_NAME.search(module_name):
@@ -591,6 +619,7 @@ def make_model(
     model._pshe_adapters = adapters
     model._pshe_tree = tree
     model._pshe_files = file_handles
+    model._pshe_prefetcher = prefetcher
     model._pshe_turbo_stats = {
         "skip": skip_stats,
         "sparse": sparse_stats,
@@ -639,6 +668,10 @@ def main() -> None:
         layer_timeout_seconds=args.layer_timeout_seconds,
     )
     guardian.apply_process_limits()
+    prefetcher = AsyncPrefetcher(
+        str(model_dir),
+        system_memory_limit_percent=85.0,
+    )
     with PeakRSS() as memory:
         tokenizer = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True)
         model = make_model(
@@ -649,6 +682,7 @@ def main() -> None:
             skip_threshold=args.skip_threshold,
             active_column_fraction=args.active_column_fraction,
             guardian=guardian,
+            prefetcher=prefetcher,
         )
         inputs = tokenizer(args.prompt, return_tensors="pt")
         turbo_call_options = {"use_cache": False} if args.turbo_sparse else {}
@@ -676,6 +710,7 @@ def main() -> None:
             generated = max(1, ids.shape[1] - inputs["input_ids"].shape[1])
 
         turbo_stats = model._pshe_turbo_stats
+        prefetch_complete = prefetcher.wait(timeout=5)
         sparse_stats = turbo_stats["sparse"]
         report = {
             "model": str(model_dir),
@@ -685,6 +720,14 @@ def main() -> None:
             "tokens_per_second": generated / elapsed if elapsed else 0.0,
             "peak_rss_gb": memory.peak / (1024 ** 3),
             "stability": guardian.snapshot(),
+            "async_prefetch": {
+                "prefetched_bytes": prefetcher.bytes_prefetched(),
+                "prefetched_ranges": prefetcher.ranges_prefetched(),
+                "max_prefetch_bytes_per_layer": prefetcher.max_prefetch_bytes,
+                "system_memory_limit_percent": prefetcher.system_memory_limit_percent,
+                "completed_within_wait": prefetch_complete,
+                "errors": prefetcher.errors(),
+            },
             "loader": (
                 "direct mmap tensor hooks; meta device; FP16 checkpoint"
                 + ("; approximate turbo sparse mode enabled" if args.turbo_sparse else "")
@@ -717,6 +760,7 @@ def main() -> None:
         }
 
     del model, inputs, logits, ids, tokenizer
+    prefetcher.stop()
     gc.collect()
     report_path = Path(args.report_file)
     report_path.write_text(

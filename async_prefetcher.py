@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Character-aware background prefetch ring for tensor shards."""
+"""Bounded background reads for model shards and tensor ranges."""
 
 import asyncio
 import collections
@@ -8,13 +8,34 @@ import os
 import threading
 from pathlib import Path
 
+import psutil
+
+
 class AsyncPrefetcher:
-    def __init__(self, model_dir: str, max_slots: int = 8, rows_per_slot: int = 256):
+    def __init__(
+        self,
+        model_dir: str,
+        max_slots: int = 8,
+        rows_per_slot: int = 256,
+        *,
+        chunk_bytes: int = 1024 * 1024,
+        max_prefetch_bytes: int = 64 * 1024 * 1024,
+        system_memory_limit_percent: float = 90.0,
+    ):
+        if chunk_bytes < 1:
+            raise ValueError("chunk_bytes must be positive")
+        if max_prefetch_bytes < 1:
+            raise ValueError("max_prefetch_bytes must be positive")
+        if not 0 < system_memory_limit_percent <= 100:
+            raise ValueError("system memory limit must be in (0, 100]")
         self.model_dir = Path(model_dir)
         self.max_slots = max_slots
         self.rows_per_slot = rows_per_slot
+        self.chunk_bytes = chunk_bytes
+        self.max_prefetch_bytes = max_prefetch_bytes
+        self.system_memory_limit_percent = system_memory_limit_percent
         self.ring = collections.OrderedDict()
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self._stop = threading.Event()
         self._executor = concurrent.futures.ThreadPoolExecutor(
             max_workers=max(1, min(4, os.cpu_count() or 1)),
@@ -22,6 +43,8 @@ class AsyncPrefetcher:
         )
         self._futures: set[concurrent.futures.Future] = set()
         self._bytes_prefetched = 0
+        self._ranges_prefetched = 0
+        self._errors: list[str] = []
 
     def predict_candidates(self, text: str) -> list[str]:
         text_lower = text.lower()
@@ -49,14 +72,12 @@ class AsyncPrefetcher:
             if self._stop.is_set():
                 return
             future = self._executor.submit(self._read_ahead, path)
-            self._futures.add(future)
-            future.add_done_callback(self._future_done)
+            self._track(future)
             submitted.append(future)
             await asyncio.sleep(0)
 
         await asyncio.gather(
             *(loop.run_in_executor(None, future.result) for future in submitted),
-            return_exceptions=True,
         )
 
     def prefetch_paths(self, paths: list[str | Path]) -> None:
@@ -65,14 +86,44 @@ class AsyncPrefetcher:
             if self._stop.is_set():
                 return
             future = self._executor.submit(self._read_ahead, path)
+            self._track(future)
+
+    def prefetch_ranges(self, ranges: list[tuple[str | Path, int, int]]) -> None:
+        remaining_bytes = self.max_prefetch_bytes
+        with self.lock:
+            if self._futures:
+                return
+            for raw_path, offset, length in ranges:
+                if self._stop.is_set() or remaining_bytes == 0:
+                    return
+                if offset < 0 or length < 0:
+                    raise ValueError(
+                        "prefetch range offset and length must be non-negative"
+                    )
+                scheduled_length = min(length, remaining_bytes)
+                if scheduled_length == 0:
+                    continue
+                future = self._executor.submit(
+                    self._read_range,
+                    Path(raw_path),
+                    offset,
+                    scheduled_length,
+                )
+                self._track(future)
+                remaining_bytes -= scheduled_length
+
+    def _track(self, future: concurrent.futures.Future) -> None:
+        with self.lock:
             self._futures.add(future)
             future.add_done_callback(self._future_done)
 
     def wait(self, timeout: float | None = None) -> bool:
-        if not self._futures:
+        with self.lock:
+            futures = tuple(self._futures)
+        if not futures:
             return True
-        done, pending = concurrent.futures.wait(
-            tuple(self._futures),
+        _, pending = concurrent.futures.wait(
+            futures,
             timeout=timeout,
         )
         return not pending
@@ -90,23 +141,49 @@ class AsyncPrefetcher:
 
     def _read_ahead(self, path: Path) -> int:
         read_bytes = 0
-        try:
-            with path.open("rb", buffering=0) as file_obj:
-                while not self._stop.is_set():
-                    chunk = file_obj.read(min(1024 * 1024, self.rows_per_slot * 1024))
-                    if not chunk:
-                        break
-                    read_bytes += len(chunk)
-                    if read_bytes >= 16 * 1024 * 1024:
-                        break
-        except OSError:
-            return 0
+        with path.open("rb", buffering=0) as file_obj:
+            while not self._stop.is_set():
+                if psutil.virtual_memory().percent >= self.system_memory_limit_percent:
+                    break
+                chunk = file_obj.read(min(self.chunk_bytes, self.rows_per_slot * 1024))
+                if not chunk:
+                    break
+                read_bytes += len(chunk)
+                if read_bytes >= 16 * 1024 * 1024:
+                    break
         with self.lock:
             self._bytes_prefetched += read_bytes
             self.ring[path.name] = f"{read_bytes} bytes"
             while len(self.ring) > self.max_slots:
                 self.ring.popitem(last=False)
         return read_bytes
+
+    def _read_range(self, path: Path, offset: int, length: int) -> int:
+        bytes_read = 0
+        memory_limited = False
+        with path.open("rb", buffering=0) as file_obj:
+            file_obj.seek(offset)
+            while bytes_read < length and not self._stop.is_set():
+                if psutil.virtual_memory().percent >= self.system_memory_limit_percent:
+                    memory_limited = True
+                    break
+                chunk = file_obj.read(min(self.chunk_bytes, length - bytes_read))
+                if not chunk:
+                    break
+                bytes_read += len(chunk)
+        if bytes_read != length and not self._stop.is_set() and not memory_limited:
+            raise OSError(
+                f"prefetch range ended early for {path.name}: "
+                f"{bytes_read} of {length} bytes"
+            )
+        with self.lock:
+            self._bytes_prefetched += bytes_read
+            if bytes_read == length:
+                self._ranges_prefetched += 1
+            self.ring[f"{path.name}:{offset}"] = f"{bytes_read} bytes"
+            while len(self.ring) > self.max_slots:
+                self.ring.popitem(last=False)
+        return bytes_read
 
     def _record(self, key: str, value: str) -> None:
         with self.lock:
@@ -115,7 +192,16 @@ class AsyncPrefetcher:
                 self.ring.popitem(last=False)
 
     def _future_done(self, future: concurrent.futures.Future) -> None:
-        self._futures.discard(future)
+        try:
+            future.result()
+        except concurrent.futures.CancelledError:
+            pass
+        except Exception as exc:
+            with self.lock:
+                self._errors.append(str(exc))
+        finally:
+            with self.lock:
+                self._futures.discard(future)
 
     def stop(self) -> None:
         self._stop.set()
@@ -129,3 +215,11 @@ class AsyncPrefetcher:
     def bytes_prefetched(self) -> int:
         with self.lock:
             return self._bytes_prefetched
+
+    def ranges_prefetched(self) -> int:
+        with self.lock:
+            return self._ranges_prefetched
+
+    def errors(self) -> list[str]:
+        with self.lock:
+            return list(self._errors)

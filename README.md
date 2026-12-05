@@ -195,6 +195,10 @@ tensors in bounded chunks. A real Llama GGUF fixture contained 57 tensors and
 - `tree_cell_index.py`: SQLite hierarchy and disk-backed stress benchmark.
 - `exact_streamer.py`: meta initialization, mmap tensor hooks, and exact
   checkpoint-precision inference for validated architectures.
+- `async_prefetcher.py`: bounded asynchronous reads for the next transformer
+  layer's Safetensors ranges, limited to 64 MiB per layer and disabled at high
+  system-memory pressure. This warms the OS file cache; it is not expert
+  routing or a guaranteed speedup.
 - `gguf_surgical_loader.py`: GGUF metadata/shard reader, mmap tensor offsets,
   and bounded dequantization for supported GGML tensor types.
 - `hardware_profiler.py`: device information and advisory memory-budget modes.

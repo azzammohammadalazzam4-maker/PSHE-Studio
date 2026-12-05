@@ -165,6 +165,11 @@ def main() -> None:
         raise SystemExit(
             f"Inference exceeded the {args.response_timeout_seconds}-second response watchdog."
         ) from exc
+    except subprocess.CalledProcessError as exc:
+        details = (exc.stderr or exc.stdout or "").strip()
+        raise SystemExit(
+            details or f"Inference subprocess failed with exit code {exc.returncode}."
+        ) from exc
     finally:
         exact_report_path.unlink(missing_ok=True)
         args.prompt = ""
