@@ -58,20 +58,23 @@ and local Windows environment. They are workload- and machine-specific.
 |---|---:|
 | BLOOM reference-vs-direct-mmap final-logit cosine | 0.999899 |
 | Direct-mmap Peak RSS, 32 generated tokens (measured run) | 0.853 GB |
-| Studio chat API Peak RSS (64-token run) | 0.854 GB |
+| Studio chat API Peak RSS (4-token run after repetition fix) | 0.852 GB |
 | Direct-mmap generation speed, 32-token run | 1.93 tokens/s |
-| Studio chat API generation speed (64-token run) | 1.91 tokens/s |
+| Studio chat API generation speed (4-token run after repetition fix) | 0.789 tokens/s |
+| Studio chat API tree lookup (4-token run after repetition fix) | 5.8 µs |
+| Server process RSS after request cleanup | 0.206 GB |
 | GGUF Studio API smoke test, 15M fixture (one run) | 0.291 GB RSS, 225.18 tokens/s |
 | GGUF Studio tree lookup (same run) | 39.6 µs |
 | Real-checkpoint tree lookup | approximately 5.8–13.5 µs |
-| Studio chat API tree lookup (measured run) | 6.15 µs |
 | Synthetic tree stress | 10,000,001 nodes (10M leaves) |
 | Synthetic tree build / database size | 8.86 s / 132.15 MB |
 | 10M-node synthetic index lookup / Peak RSS | 41.9 µs / 46.3 MB |
 
-The generated BLOOM text matched the reference for the measured run, including
-the model's repeated greeting. These results do not imply general accuracy or
-speed for other models. The measured 0.853GB RSS is **above** a 600MB target.
+The updated Studio chat run generated `Hi, I am` without the previous repeated
+greeting. It used 0.852 GB Peak RSS and 0.789 tokens/s for a 4-token request.
+The server process returned to 0.206 GB RSS after immediate request cleanup.
+These results do not imply general accuracy or speed for other models or larger
+generation lengths.
 
 ## 400B Turbo Sparse Mode (experimental)
 
@@ -249,18 +252,21 @@ semantic knowledge base and cannot answer questions from inactive weights.
 |---|---:|
 | BLOOM reference-vs-direct-mmap final-logit cosine | 0.999899 |
 | Direct-mmap Peak RSS, 32 generated tokens (measured run) | 0.853 GB |
-| Studio chat API Peak RSS (64-token run) | 0.854 GB |
+| Studio chat API Peak RSS (4-token run after repetition fix) | 0.852 GB |
 | Direct-mmap generation speed, 32-token run | 1.93 tokens/s |
-| Studio chat API generation speed (64-token run) | 1.91 tokens/s |
+| Studio chat API generation speed (4-token run after repetition fix) | 0.789 tokens/s |
+| Studio chat API tree lookup (4-token run after repetition fix) | 5.8 µs |
+| Server process RSS after request cleanup | 0.206 GB |
 | Real-checkpoint tree lookup | approximately 5.8–13.5 µs |
-| Studio chat API tree lookup (measured run) | 6.15 µs |
 | Synthetic tree stress | 10,000,001 nodes (10M leaves) |
 | Synthetic tree build / database size | 8.86 s / 132.15 MB |
 | 10M-node synthetic index lookup / Peak RSS | 41.9 µs / 46.3 MB |
 
-The measured BLOOM output matched its reference for that run, including the
-model's repeated greeting. These measurements do not generalize to other
-models. The measured 0.853GB RSS is **above** a 600MB target.
+The updated Studio chat run generated `Hi, I am` without the previous repeated
+greeting. It used 0.852 GB Peak RSS and 0.789 tokens/s for a 4-token request.
+The server process returned to 0.206 GB RSS after immediate request cleanup.
+These measurements do not generalize to other models or longer generation
+runs.
 
 ## 400B Turbo Sparse Mode (experimental)
 
