@@ -70,7 +70,7 @@ $("lang").onclick=()=>{arabic=!arabic;setLanguage();updateTurboButton()};setLang
 async function get(url){const r=await fetch(url);const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j}
 async function post(url,data){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const j=await r.json();if(!r.ok){const error=new Error(j.error||r.statusText);error.status=r.status;error.data=j;throw error}return j}
 $("initBtn").onclick=async()=>{const p=$("modelPath").value.trim();if(!p){$("status").textContent=words[arabic?"ar":"en"].initial;return}const b=$("initBtn");b.disabled=true;$("status").innerHTML='<span class="busy">'+words[arabic?"ar":"en"].busy+'</span>';try{const r=await post("/api/initialize",{model_path:p});initialized=true;ready=!!r.inference_supported;modelFormat=r.model_format;$("format").textContent=r.weight_format||"—";$("params").textContent=r.parameter_count==null?"—":Number(r.parameter_count).toLocaleString();$("active").dataset.measured=r.active_parameters!=null?"true":"false";$("active").textContent=r.active_parameters==null?words[arabic?"ar":"en"].notMeasured:Number(r.active_parameters).toLocaleString();const w=words[arabic?"ar":"en"];const moe=r.is_moe?(arabic?" · نموذج MoE مكتشف":" · MoE model detected"):"";$("status").textContent=(ready?w.done:(r.note|| (modelFormat==="GGUF"?w.ggufOnly:w.unsupported)))+" ("+r.tensor_cells+" tensors, "+r.model_type+", "+r.weight_format+moe+")";$("messages").innerHTML='<div class="empty" id="empty">'+w.empty+'</div>';await loadHardware()}catch(e){initialized=false;ready=false;$("status").textContent=words[arabic?"ar":"en"].error+e.message}finally{b.disabled=false}};
-async function loadHardware(){try{const p=await get("/api/hardware"),w=hardwareWords[arabic?"ar":"en"];const mode=p.mode==="ultra-low"?(arabic?"ذاكرة منخفضة جداً":"Ultra-Low RAM Mode"):p.mode==="balanced"?(arabic?"متوازن":"Balanced Adaptive Mode"):(arabic?"أداء عالٍ":"High-Performance Mode");$("hardwareMode").textContent=mode;$("hardwareSpecs").textContent=`${w.total}: ${p.total_ram_gb} GiB · ${w.available}: ${p.available_ram_gb} GiB · ${w.safe}: ${p.safe_budget_gb} GiB · ${w.cores}: ${p.cpu_cores} · ${w.gpu}: ${p.gpu_name||w.no} · ${w.backend}: ${p.llama_gpu_backend?w.yes:w.no}`;const slider=$("ramLimit");slider.max=Math.max(.25,Math.ceil(p.total_ram_gb*4)/4);slider.value=Math.min(Number(slider.max),p.max_ram_limit_gb);$("ramLimitValue").textContent=Number(slider.value).toFixed(2)+" GiB";turboMode=!!p.turbo_sparse_mode;updateTurboButton()}catch(e){$("hardwareSpecs").textContent=words[arabic?"ar":"en"].error+e.message}}
+async function loadHardware(){try{const p=await get("/api/hardware"),w=hardwareWords[arabic?"ar":"en"],statusWords=words[arabic?"ar":"en"];const mode=p.mode==="ultra-low"?(arabic?"ذاكرة منخفضة جداً":"Ultra-Low RAM Mode"):p.mode==="balanced"?(arabic?"متوازن":"Balanced Adaptive Mode"):(arabic?"أداء عالٍ":"High-Performance Mode");$("hardwareMode").textContent=mode;$("hardwareSpecs").textContent=`${w.total}: ${p.total_ram_gb} GiB · ${w.available}: ${p.available_ram_gb} GiB · ${w.safe}: ${p.safe_budget_gb} GiB · ${w.cores}: ${p.cpu_cores} · ${w.gpu}: ${p.gpu_name||w.no} · ${w.backend}: ${p.llama_gpu_backend?w.yes:w.no}`;const slider=$("ramLimit");slider.max=Math.max(.25,Math.ceil(p.total_ram_gb*4)/4);slider.value=Math.min(Number(slider.max),p.max_ram_limit_gb);$("ramLimitValue").textContent=Number(slider.value).toFixed(2)+" GiB";turboMode=!!p.turbo_sparse_mode;if(p.model_initialized){initialized=true;ready=!!p.inference_supported;modelFormat=p.model_format||"";$("format").textContent=p.weight_format||"—";$("params").textContent=p.parameter_count==null?"—":Number(p.parameter_count).toLocaleString();const moe=p.is_moe?(arabic?" · نموذج MoE مكتشف":" · MoE model detected"):"";$("status").textContent=(ready?statusWords.done:statusWords.unsupported)+" ("+(p.tensor_cells||0)+" tensors, "+(p.model_type||"unknown")+", "+(p.weight_format||"—")+moe+")"}updateTurboButton()}catch(e){$("hardwareSpecs").textContent=words[arabic?"ar":"en"].error+e.message}}
 $("ramLimit").oninput=()=>{$("ramLimitValue").textContent=Number($("ramLimit").value).toFixed(2)+" GiB"};
 $("applyRam").onclick=async()=>{try{const p=await post("/api/settings",{max_ram_limit_gb:Number($("ramLimit").value)});await loadHardware();$("status").textContent=(arabic?"تم تحديث الميزانية الاسترشادية.":"Advisory RAM budget updated.")+" "+p.hardware.max_ram_limit_gb+" GiB"}catch(e){$("status").textContent=words[arabic?"ar":"en"].error+e.message}};
  $("turboToggle").onclick=async()=>{try{const p=await post("/api/settings",{turbo_sparse_mode:!turboMode});turboMode=p.turbo_sparse_mode;updateTurboButton();$("status").textContent=turboMode?(arabic?"وضع تجريبي تقريبي مفعّل؛ قد تتغير النتائج.":"Approximate turbo mode enabled; output may change."):(arabic?"تم إيقاف الوضع التجريبي.":"Experimental mode disabled.")}catch(e){$("status").textContent=words[arabic?"ar":"en"].error+e.message}};
@@ -225,6 +225,52 @@ def scrub_chat_payload(data):
     data.clear()
 
 
+def suppress_repeated_output(text: str) -> str:
+    if not isinstance(text, str) or not text.strip():
+        return text
+    words = text.strip().split()
+    collapsed = []
+    index = 0
+    while index < len(words):
+        matched = False
+        for period in range(min(8, (len(words) - index) // 2), 0, -1):
+            unit = words[index:index + period]
+            next_unit = words[index + period:index + 2 * period]
+            if unit == next_unit:
+                collapsed.extend(unit)
+                index += period
+                while (
+                    index + period <= len(words)
+                    and words[index:index + period] == unit
+                ):
+                    index += period
+                matched = True
+                break
+        if not matched:
+            collapsed.append(words[index])
+            index += 1
+    return " ".join(collapsed).strip()
+
+
+def extract_assistant_answer(generated_text: str, prompt: str) -> str:
+    if not isinstance(generated_text, str):
+        return ""
+    text = generated_text.strip()
+    if isinstance(prompt, str) and prompt:
+        if text.startswith(prompt):
+            text = text[len(prompt):]
+        elif prompt in text:
+            before_marker, marker, after_marker = text.rpartition(prompt)
+            if marker:
+                text = after_marker
+    for marker in ("\nassistant:", " assistant:", "Assistant:", "assistant:"):
+        if marker in text:
+            text = text.rsplit(marker, 1)[1]
+            break
+    text = suppress_repeated_output(text)
+    return text.strip(" \t\r\n")
+
+
 class StudioHandler(BaseHTTPRequestHandler):
     server_version = "PSHEStudio/1.0"
 
@@ -245,6 +291,15 @@ class StudioHandler(BaseHTTPRequestHandler):
             with STATE.lock:
                 hardware = dict(STATE.hardware)
                 hardware["turbo_sparse_mode"] = STATE.turbo_sparse_mode
+                hardware["model_initialized"] = bool(STATE.model_path)
+                hardware["model_format"] = STATE.model_format
+                hardware["model_type"] = STATE.model_type
+                hardware["weight_format"] = STATE.weight_format
+                hardware["parameter_count"] = STATE.parameter_count
+                hardware["tensor_cells"] = STATE.tensor_cells
+                hardware["inference_supported"] = STATE.inference_supported
+                hardware["is_moe"] = STATE.is_moe
+                hardware["moe_tensor_count"] = STATE.moe_tensor_count
                 json_reply(self, 200, hardware)
         elif self.path == "/api/stability":
             with STATE.lock:
@@ -473,8 +528,9 @@ class StudioHandler(BaseHTTPRequestHandler):
         except TimeoutError as exc:
             return json_reply(self, 504, {"error": str(exc)})
         finally:
-            gc.collect()
+            memory_cleanup = STATE.guardian.release_memory()
             STATE.finish_chat()
+            self.memory_cleanup = memory_cleanup
 
     def _chat_model(self, data, max_new_tokens):
         messages = data.get("messages")
@@ -563,9 +619,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 exact_report_path.unlink(missing_ok=True)
             inference = report["inference"]
             generated_text = inference["text"]
-            answer = generated_text
-            if generated_text.startswith(prompt):
-                answer = generated_text[len(prompt):].strip()
+            answer = extract_assistant_answer(generated_text, prompt)
             telemetry = {
                 "peak_rss_gb": inference["peak_rss_gb"],
                 "tokens_per_second": inference["tokens_per_second"],

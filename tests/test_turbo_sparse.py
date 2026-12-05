@@ -11,11 +11,22 @@ from exact_streamer import (
     hidden_state_cosine_delta,
     should_skip_next_layer,
     _sparse_linear_forward,
+    suppress_repeated_output,
 )
 from real_model_adapter import SafetensorsAdapter
 
 
 class TurboSparseTests(unittest.TestCase):
+    def test_suppress_repeated_output_collapses_repeated_suffixes(self):
+        self.assertEqual(
+            suppress_repeated_output("Hello Hello Hello"),
+            "Hello",
+        )
+        self.assertEqual(
+            suppress_repeated_output("Hello there Hello there"),
+            "Hello there",
+        )
+
     def test_selects_top_magnitude_columns_and_cosine_delta(self):
         hidden = torch.tensor([[0.1, -3.0, 0.2, 2.0]], dtype=torch.float32)
         columns = active_column_indices(hidden, 0.5)

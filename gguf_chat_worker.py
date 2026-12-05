@@ -57,7 +57,14 @@ def main() -> None:
             max_tokens=args.new_tokens,
             temperature=0.7,
             echo=False,
-            stop=["\nUser:", "\n\nUser:"],
+            stop=[
+                "\nUser:",
+                "\n\nUser:",
+                "\nAssistant:",
+                "\n\nAssistant:",
+            ],
+            repeat_penalty=1.15,
+            repeat_last_n=256,
         )
         elapsed = max(time.perf_counter() - started, 1e-9)
         guardian.assert_response_time(started, args.layer_timeout_seconds)

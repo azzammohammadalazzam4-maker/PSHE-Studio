@@ -53,6 +53,12 @@ class StabilityGuardianTests(unittest.TestCase):
             with self.assertRaisesRegex(StabilityLimitExceeded, "200 MiB available"):
                 guardian.check_memory()
 
+    def test_release_memory_returns_cleanup_status(self):
+        guardian = StabilityGuardian(1.0)
+        result = guardian.release_memory()
+        self.assertTrue(result["gc_collect"])
+        self.assertIn("working_set_trimmed", result)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,10 +6,36 @@ from http.server import HTTPServer
 from threading import Thread
 from unittest.mock import patch
 
-from pshe_studio import STATE, StudioHandler, StudioState, json_reply
+from pshe_studio import (
+    STATE,
+    StudioHandler,
+    StudioState,
+    json_reply,
+    suppress_repeated_output,
+    extract_assistant_answer,
+)
 
 
 class StudioRateLimiterTests(unittest.TestCase):
+    def test_repeated_output_is_collapsed(self):
+        self.assertEqual(
+            suppress_repeated_output("Hello Hello Hello"),
+            "Hello",
+        )
+        self.assertEqual(
+            suppress_repeated_output("Hello there Hello there Hello there"),
+            "Hello there",
+        )
+
+    def test_assistant_answer_removes_prompt_echo(self):
+        self.assertEqual(
+            extract_assistant_answer(
+                "user: Hello assistant: Hi, I am",
+                "user: Hello\nassistant:",
+            ),
+            "Hi, I am",
+        )
+
     def test_requests_are_blocked_for_twenty_seconds_after_completion(self):
         state = StudioState()
         with patch("pshe_studio.time.monotonic", return_value=100.0):

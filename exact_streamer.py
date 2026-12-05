@@ -88,6 +88,34 @@ def hidden_state_cosine_delta(before, after) -> float:
     return max(0.0, min(2.0, 1.0 - similarity))
 
 
+def suppress_repeated_output(text: str) -> str:
+    if not isinstance(text, str) or not text.strip():
+        return text
+
+    words = text.strip().split()
+    collapsed = []
+    index = 0
+    while index < len(words):
+        matched = False
+        for period in range(min(8, (len(words) - index) // 2), 0, -1):
+            unit = words[index:index + period]
+            next_unit = words[index + period:index + 2 * period]
+            if unit == next_unit:
+                collapsed.extend(unit)
+                index += period
+                while (
+                    index + period <= len(words)
+                    and words[index:index + period] == unit
+                ):
+                    index += period
+                matched = True
+                break
+        if not matched:
+            collapsed.append(words[index])
+            index += 1
+    return " ".join(collapsed).strip()
+
+
 def should_skip_next_layer(
     layer_index: int, layer_count: int, cosine_delta: float, threshold: float
 ) -> bool:
@@ -705,11 +733,18 @@ def main() -> None:
                 **inputs,
                 max_new_tokens=args.new_tokens,
                 do_sample=False,
+                repetition_penalty=1.15,
+                no_repeat_ngram_size=3,
+                eos_token_id=(
+                    tokenizer.eos_token_id
+                    if tokenizer.eos_token_id is not None else None
+                ),
                 **turbo_call_options,
             )
             elapsed = time.perf_counter() - start
             guardian.assert_response_time(start, args.response_timeout_seconds)
             text = tokenizer.decode(ids[0], skip_special_tokens=True)
+            text = suppress_repeated_output(text)
             generated = max(1, ids.shape[1] - inputs["input_ids"].shape[1])
 
         turbo_stats = model._pshe_turbo_stats

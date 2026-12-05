@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import ctypes
 import os
 import sys
 import time
@@ -87,6 +88,20 @@ class StabilityGuardian:
         torch = sys.modules.get("torch")
         if torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
+
+    def release_memory(self) -> dict:
+        gc.collect()
+        trimmed = False
+        if os.name == "nt":
+            try:
+                process_handle = ctypes.windll.kernel32.GetCurrentProcess()
+                trimmed = bool(
+                    ctypes.windll.psapi.EmptyWorkingSet(process_handle)
+                )
+            except (AttributeError, OSError):
+                trimmed = False
+        self._release_caches()
+        return {"gc_collect": True, "working_set_trimmed": trimmed}
 
     def _pressure(self) -> tuple[int, float, int, bool, bool]:
         rss_bytes = self.process.memory_info().rss
