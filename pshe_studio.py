@@ -69,7 +69,7 @@ function updateTurboButton(){const t=turboWords[arabic?"ar":"en"],button=$("turb
 $("lang").onclick=()=>{arabic=!arabic;setLanguage();updateTurboButton()};setLanguage();updateTurboButton();
 async function get(url){const r=await fetch(url);const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j}
 async function post(url,data){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const j=await r.json();if(!r.ok){const error=new Error(j.error||r.statusText);error.status=r.status;error.data=j;throw error}return j}
-$("initBtn").onclick=async()=>{const p=$("modelPath").value.trim();if(!p){$("status").textContent=words[arabic?"ar":"en"].initial;return}const b=$("initBtn");b.disabled=true;$("status").innerHTML='<span class="busy">'+words[arabic?"ar":"en"].busy+'</span>';try{const r=await post("/api/initialize",{model_path:p});initialized=true;ready=!!r.inference_supported;modelFormat=r.model_format;$("format").textContent=r.weight_format||"—";$("params").textContent=r.parameter_count==null?"—":Number(r.parameter_count).toLocaleString();$("active").dataset.measured=r.active_parameters!=null?"true":"false";$("active").textContent=r.active_parameters==null?words[arabic?"ar":"en"].notMeasured:Number(r.active_parameters).toLocaleString();const w=words[arabic?"ar":"en"];$("status").textContent=(ready?w.done:(r.note|| (modelFormat==="GGUF"?w.ggufOnly:w.unsupported)))+" ("+r.tensor_cells+" tensors, "+r.model_type+", "+r.weight_format+")";$("messages").innerHTML='<div class="empty" id="empty">'+w.empty+'</div>';await loadHardware()}catch(e){initialized=false;ready=false;$("status").textContent=words[arabic?"ar":"en"].error+e.message}finally{b.disabled=false}};
+$("initBtn").onclick=async()=>{const p=$("modelPath").value.trim();if(!p){$("status").textContent=words[arabic?"ar":"en"].initial;return}const b=$("initBtn");b.disabled=true;$("status").innerHTML='<span class="busy">'+words[arabic?"ar":"en"].busy+'</span>';try{const r=await post("/api/initialize",{model_path:p});initialized=true;ready=!!r.inference_supported;modelFormat=r.model_format;$("format").textContent=r.weight_format||"—";$("params").textContent=r.parameter_count==null?"—":Number(r.parameter_count).toLocaleString();$("active").dataset.measured=r.active_parameters!=null?"true":"false";$("active").textContent=r.active_parameters==null?words[arabic?"ar":"en"].notMeasured:Number(r.active_parameters).toLocaleString();const w=words[arabic?"ar":"en"];const moe=r.is_moe?(arabic?" · نموذج MoE مكتشف":" · MoE model detected"):"";$("status").textContent=(ready?w.done:(r.note|| (modelFormat==="GGUF"?w.ggufOnly:w.unsupported)))+" ("+r.tensor_cells+" tensors, "+r.model_type+", "+r.weight_format+moe+")";$("messages").innerHTML='<div class="empty" id="empty">'+w.empty+'</div>';await loadHardware()}catch(e){initialized=false;ready=false;$("status").textContent=words[arabic?"ar":"en"].error+e.message}finally{b.disabled=false}};
 async function loadHardware(){try{const p=await get("/api/hardware"),w=hardwareWords[arabic?"ar":"en"];const mode=p.mode==="ultra-low"?(arabic?"ذاكرة منخفضة جداً":"Ultra-Low RAM Mode"):p.mode==="balanced"?(arabic?"متوازن":"Balanced Adaptive Mode"):(arabic?"أداء عالٍ":"High-Performance Mode");$("hardwareMode").textContent=mode;$("hardwareSpecs").textContent=`${w.total}: ${p.total_ram_gb} GiB · ${w.available}: ${p.available_ram_gb} GiB · ${w.safe}: ${p.safe_budget_gb} GiB · ${w.cores}: ${p.cpu_cores} · ${w.gpu}: ${p.gpu_name||w.no} · ${w.backend}: ${p.llama_gpu_backend?w.yes:w.no}`;const slider=$("ramLimit");slider.max=Math.max(.25,Math.ceil(p.total_ram_gb*4)/4);slider.value=Math.min(Number(slider.max),p.max_ram_limit_gb);$("ramLimitValue").textContent=Number(slider.value).toFixed(2)+" GiB";turboMode=!!p.turbo_sparse_mode;updateTurboButton()}catch(e){$("hardwareSpecs").textContent=words[arabic?"ar":"en"].error+e.message}}
 $("ramLimit").oninput=()=>{$("ramLimitValue").textContent=Number($("ramLimit").value).toFixed(2)+" GiB"};
 $("applyRam").onclick=async()=>{try{const p=await post("/api/settings",{max_ram_limit_gb:Number($("ramLimit").value)});await loadHardware();$("status").textContent=(arabic?"تم تحديث الميزانية الاسترشادية.":"Advisory RAM budget updated.")+" "+p.hardware.max_ram_limit_gb+" GiB"}catch(e){$("status").textContent=words[arabic?"ar":"en"].error+e.message}};
@@ -107,6 +107,8 @@ class StudioState:
         self.model_format = None
         self.weight_format = None
         self.parameter_count = None
+        self.is_moe = False
+        self.moe_tensor_count = 0
         self.inference_supported = False
         self.tensor_cells = 0
 
@@ -170,6 +172,33 @@ def safetensors_summary(checkpoint: Path) -> tuple[str, int]:
         finally:
             adapter.close()
     return "Safetensors " + "/".join(sorted(dtypes)), parameter_count
+
+
+def safetensors_moe_info(checkpoint: Path) -> tuple[bool, int]:
+    if checkpoint.name.endswith(".safetensors.index.json"):
+        index = json.loads(checkpoint.read_text(encoding="utf-8"))
+        weight_map = index.get("weight_map")
+        if not isinstance(weight_map, dict) or not weight_map:
+            raise ValueError(f"invalid Safetensors index: {checkpoint}")
+        files = sorted({(checkpoint.parent / name).resolve() for name in weight_map.values()})
+    else:
+        files = [checkpoint]
+
+    moe_tensor_count = 0
+    for file_path in files:
+        adapter = SafetensorsAdapter(str(file_path))
+        try:
+            moe_tensor_count += sum(
+                1
+                for tensor_name in adapter.tensors
+                if any(marker in tensor_name.lower() for marker in (
+                    "expert", "experts", "router", "gate_inp",
+                    "gate_proj", "down_proj",
+                ))
+            )
+        finally:
+            adapter.close()
+    return moe_tensor_count > 0, moe_tensor_count
 
 
 def json_reply(handler, status, payload, headers=None):
@@ -316,6 +345,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 model_type = loader.architecture or "gguf"
                 weight_format = loader.weight_format
                 parameter_count = loader.parameter_count
+                is_moe = loader.is_moe
+                moe_tensor_count = loader.moe_tensor_count
             model_format = "GGUF"
             inference_supported = Llama is not None
         else:
@@ -326,6 +357,17 @@ class StudioHandler(BaseHTTPRequestHandler):
             model_type = config.get("model_type", "unknown")
             weight_format, parameter_count = safetensors_summary(checkpoint)
             model_format = "Safetensors"
+            is_moe = bool(
+                config.get("num_experts")
+                or config.get("n_experts")
+                or config.get("num_local_experts")
+                or "moe" in str(model_type).lower()
+            )
+            if is_moe:
+                detected_moe, moe_tensor_count = safetensors_moe_info(checkpoint)
+                is_moe = is_moe or detected_moe
+            else:
+                moe_tensor_count = 0
             inference_supported = model_type in {
                 "bloom", "llama", "qwen2", "qwen2_moe", "mistral"
             }
@@ -353,6 +395,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 STATE.model_format = model_format
                 STATE.weight_format = weight_format
                 STATE.parameter_count = parameter_count
+                STATE.is_moe = is_moe
+                STATE.moe_tensor_count = moe_tensor_count
                 STATE.inference_supported = inference_supported
                 STATE.tensor_cells = count
                 if model_format == "GGUF" or not inference_supported:
@@ -364,7 +408,13 @@ class StudioHandler(BaseHTTPRequestHandler):
             "weight_format": weight_format,
             "parameter_count": parameter_count,
             "active_parameters": None,
-            "active_parameters_note": "Active parameter routing is not instrumented.",
+            "is_moe": is_moe,
+            "moe_tensor_count": moe_tensor_count,
+            "active_parameters_note": (
+                "MoE tensor routing detected, but active-expert execution is not instrumented."
+                if is_moe
+                else "Active parameter routing is not instrumented."
+            ),
             "inference_supported": inference_supported,
             "turbo_sparse_mode": STATE.turbo_sparse_mode,
             "note": (

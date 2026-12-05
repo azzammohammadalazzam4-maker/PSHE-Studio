@@ -182,7 +182,7 @@ def main() -> None:
         "selected_cell_bytes_read": len(prefix),
         "tree_lookup_latency_us": lookup_us,
         "prefetch_hints": prefetch_hints,
-        "prefetch_note": "These are lightweight routing labels; they do not pre-load model weights.",
+        "prefetch_note": "Model shard prefixes are read into the OS page cache in background threads.",
         "inference": exact_report,
         "turbo_sparse_mode": args.turbo_sparse,
         "turbo_sparse_accuracy_warning": (

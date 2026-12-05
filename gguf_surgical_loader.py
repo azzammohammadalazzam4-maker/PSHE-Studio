@@ -170,6 +170,27 @@ class GGUFSurgicalLoader:
         return sum(t.parameter_count for t in self.tensors.values())
 
     @property
+    def moe_tensor_count(self) -> int:
+        markers = (
+            "expert",
+            "experts",
+            "ffn_gate_exps",
+            "ffn_down_exps",
+            "ffn_up_exps",
+            "router",
+            "gate_inp",
+        )
+        return sum(
+            1
+            for tensor in self.tensors.values()
+            if any(marker in tensor.name.lower() for marker in markers)
+        )
+
+    @property
+    def is_moe(self) -> bool:
+        return self.moe_tensor_count > 0
+
+    @property
     def quantization_types(self) -> dict[str, int]:
         counts: dict[str, int] = {}
         for tensor in self.tensors.values():
