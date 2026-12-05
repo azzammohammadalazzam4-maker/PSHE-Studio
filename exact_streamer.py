@@ -24,7 +24,10 @@ import torch.nn.functional as F
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 from async_prefetcher import AsyncPrefetcher
 from real_model_adapter import SafetensorsAdapter
-from stability_guardian import StabilityGuardian
+from stability_guardian import (
+    DEFAULT_SYSTEM_MEMORY_RESERVE_MB,
+    StabilityGuardian,
+)
 from tree_cell_index import TreeCellIndex
 
 
@@ -649,7 +652,7 @@ def main() -> None:
     )
     parser.add_argument("--skip-threshold", type=float, default=0.015)
     parser.add_argument("--active-column-fraction", type=float, default=0.35)
-    parser.add_argument("--memory-budget-gb", type=float, default=2.0)
+    parser.add_argument("--memory-budget-gb", type=float)
     parser.add_argument("--layer-timeout-seconds", type=float, default=300.0)
     parser.add_argument("--response-timeout-seconds", type=float, default=300.0)
     args = parser.parse_args()
@@ -657,7 +660,7 @@ def main() -> None:
         parser.error("--skip-threshold must be between 0 and 1")
     if not 0 < args.active_column_fraction <= 1:
         parser.error("--active-column-fraction must be in (0, 1]")
-    if args.memory_budget_gb <= 0:
+    if args.memory_budget_gb is not None and args.memory_budget_gb <= 0:
         parser.error("--memory-budget-gb must be positive")
     if args.layer_timeout_seconds <= 0 or args.response_timeout_seconds <= 0:
         parser.error("watchdog timeouts must be positive")
@@ -670,7 +673,7 @@ def main() -> None:
     guardian.apply_process_limits()
     prefetcher = AsyncPrefetcher(
         str(model_dir),
-        system_memory_limit_percent=85.0,
+        system_memory_reserve_mb=DEFAULT_SYSTEM_MEMORY_RESERVE_MB,
     )
     with PeakRSS() as memory:
         tokenizer = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True)
@@ -724,7 +727,7 @@ def main() -> None:
                 "prefetched_bytes": prefetcher.bytes_prefetched(),
                 "prefetched_ranges": prefetcher.ranges_prefetched(),
                 "max_prefetch_bytes_per_layer": prefetcher.max_prefetch_bytes,
-                "system_memory_limit_percent": prefetcher.system_memory_limit_percent,
+                "system_memory_reserve_mb": prefetcher.system_memory_reserve_mb,
                 "completed_within_wait": prefetch_complete,
                 "errors": prefetcher.errors(),
             },

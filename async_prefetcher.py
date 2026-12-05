@@ -10,6 +10,8 @@ from pathlib import Path
 
 import psutil
 
+from stability_guardian import DEFAULT_SYSTEM_MEMORY_RESERVE_MB
+
 
 class AsyncPrefetcher:
     def __init__(
@@ -20,20 +22,23 @@ class AsyncPrefetcher:
         *,
         chunk_bytes: int = 1024 * 1024,
         max_prefetch_bytes: int = 64 * 1024 * 1024,
-        system_memory_limit_percent: float = 90.0,
+        system_memory_reserve_mb: float = DEFAULT_SYSTEM_MEMORY_RESERVE_MB,
     ):
         if chunk_bytes < 1:
             raise ValueError("chunk_bytes must be positive")
         if max_prefetch_bytes < 1:
             raise ValueError("max_prefetch_bytes must be positive")
-        if not 0 < system_memory_limit_percent <= 100:
-            raise ValueError("system memory limit must be in (0, 100]")
+        if system_memory_reserve_mb < 0:
+            raise ValueError("system memory reserve must be non-negative")
         self.model_dir = Path(model_dir)
         self.max_slots = max_slots
         self.rows_per_slot = rows_per_slot
         self.chunk_bytes = chunk_bytes
         self.max_prefetch_bytes = max_prefetch_bytes
-        self.system_memory_limit_percent = system_memory_limit_percent
+        self.system_memory_reserve_mb = float(system_memory_reserve_mb)
+        self.system_memory_reserve_bytes = int(
+            self.system_memory_reserve_mb * 1024**2
+        )
         self.ring = collections.OrderedDict()
         self.lock = threading.RLock()
         self._stop = threading.Event()
@@ -143,7 +148,7 @@ class AsyncPrefetcher:
         read_bytes = 0
         with path.open("rb", buffering=0) as file_obj:
             while not self._stop.is_set():
-                if psutil.virtual_memory().percent >= self.system_memory_limit_percent:
+                if psutil.virtual_memory().available <= self.system_memory_reserve_bytes:
                     break
                 chunk = file_obj.read(min(self.chunk_bytes, self.rows_per_slot * 1024))
                 if not chunk:
@@ -164,7 +169,7 @@ class AsyncPrefetcher:
         with path.open("rb", buffering=0) as file_obj:
             file_obj.seek(offset)
             while bytes_read < length and not self._stop.is_set():
-                if psutil.virtual_memory().percent >= self.system_memory_limit_percent:
+                if psutil.virtual_memory().available <= self.system_memory_reserve_bytes:
                     memory_limited = True
                     break
                 chunk = file_obj.read(min(self.chunk_bytes, length - bytes_read))

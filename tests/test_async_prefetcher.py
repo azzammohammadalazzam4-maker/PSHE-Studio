@@ -22,7 +22,7 @@ class AsyncPrefetcherTests(unittest.TestCase):
             prefetcher = AsyncPrefetcher(
                 str(model_dir),
                 max_slots=2,
-                system_memory_limit_percent=100,
+                system_memory_reserve_mb=0,
             )
             asyncio.run(prefetcher.prefetch_text("hello"))
 
@@ -38,7 +38,7 @@ class AsyncPrefetcherTests(unittest.TestCase):
             prefetcher = AsyncPrefetcher(
                 temporary_directory,
                 chunk_bytes=64,
-                system_memory_limit_percent=100,
+                system_memory_reserve_mb=0,
             )
             prefetcher.prefetch_ranges([(model_path, 120, 400)])
 
@@ -53,7 +53,7 @@ class AsyncPrefetcherTests(unittest.TestCase):
             model_path.write_bytes(b"weights")
             prefetcher = AsyncPrefetcher(
                 temporary_directory,
-                system_memory_limit_percent=100,
+                system_memory_reserve_mb=0,
             )
             prefetcher.prefetch_ranges([(model_path, 5, 10)])
 
@@ -70,7 +70,7 @@ class AsyncPrefetcherTests(unittest.TestCase):
                 temporary_directory,
                 chunk_bytes=64,
                 max_prefetch_bytes=300,
-                system_memory_limit_percent=100,
+                system_memory_reserve_mb=0,
             )
             prefetcher.prefetch_ranges([
                 (model_path, 0, 250),
@@ -87,10 +87,10 @@ class AsyncPrefetcherTests(unittest.TestCase):
             model_path.write_bytes(b"x" * 256)
             prefetcher = AsyncPrefetcher(
                 temporary_directory,
-                system_memory_limit_percent=85,
+                system_memory_reserve_mb=200,
             )
             with patch("async_prefetcher.psutil.virtual_memory") as memory:
-                memory.return_value.percent = 92
+                memory.return_value.available = 150 * 1024**2
                 prefetcher.prefetch_ranges([(model_path, 0, 256)])
                 self.assertTrue(prefetcher.wait(timeout=2))
 

@@ -9,6 +9,8 @@ import time
 
 import psutil
 
+DEFAULT_SYSTEM_MEMORY_RESERVE_MB = 200
+
 
 class StabilityLimitExceeded(RuntimeError):
     """Raised when configured memory or layer-time limits remain exceeded."""
@@ -17,25 +19,35 @@ class StabilityLimitExceeded(RuntimeError):
 class StabilityGuardian:
     def __init__(
         self,
-        memory_budget_gb: float = 2.0,
+        memory_budget_gb: float | None = None,
         *,
-        process_memory_fraction: float = 0.85,
-        system_memory_percent: float = 90.0,
+        process_memory_fraction: float = 1.0,
+        system_memory_reserve_mb: float = DEFAULT_SYSTEM_MEMORY_RESERVE_MB,
         layer_timeout_seconds: float = 300.0,
     ):
-        if memory_budget_gb <= 0:
-            raise ValueError("memory budget must be positive")
         if not 0 < process_memory_fraction <= 1:
             raise ValueError("process memory fraction must be in (0, 1]")
-        if not 0 < system_memory_percent <= 100:
-            raise ValueError("system memory threshold must be in (0, 100]")
+        if system_memory_reserve_mb < 0:
+            raise ValueError("system memory reserve must be non-negative")
         if layer_timeout_seconds <= 0:
             raise ValueError("layer timeout must be positive")
+
+        self.system_memory_reserve_mb = float(system_memory_reserve_mb)
+        self.system_memory_reserve_bytes = int(
+            self.system_memory_reserve_mb * 1024**2
+        )
+        if memory_budget_gb is None:
+            available_gb = psutil.virtual_memory().available / (1024**3)
+            memory_budget_gb = max(
+                0.25,
+                available_gb - self.system_memory_reserve_mb / 1024,
+            )
+        if memory_budget_gb <= 0:
+            raise ValueError("memory budget must be positive")
 
         self.process = psutil.Process()
         self.memory_budget_gb = float(memory_budget_gb)
         self.process_memory_fraction = process_memory_fraction
-        self.system_memory_percent = system_memory_percent
         self.layer_timeout_seconds = layer_timeout_seconds
         self.baseline_rss_bytes = self.process.memory_info().rss
         self.warnings = []
@@ -76,28 +88,50 @@ class StabilityGuardian:
         if torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-    def _pressure(self) -> tuple[int, float, bool, bool]:
+    def _pressure(self) -> tuple[int, float, int, bool, bool]:
         rss_bytes = self.process.memory_info().rss
-        system_percent = psutil.virtual_memory().percent
+        memory = psutil.virtual_memory()
+        system_percent = memory.percent
+        available_bytes = memory.available
         added_rss_gb = max(0, rss_bytes - self.baseline_rss_bytes) / (1024**3)
         process_exceeded = (
             added_rss_gb
             >= self.memory_budget_gb * self.process_memory_fraction
         )
-        system_exceeded = system_percent >= self.system_memory_percent
-        return rss_bytes, system_percent, process_exceeded, system_exceeded
+        system_exceeded = available_bytes <= self.system_memory_reserve_bytes
+        return (
+            rss_bytes,
+            system_percent,
+            available_bytes,
+            process_exceeded,
+            system_exceeded,
+        )
 
     def check_memory(self) -> None:
-        rss_bytes, system_percent, process_exceeded, system_exceeded = self._pressure()
+        (
+            rss_bytes,
+            system_percent,
+            available_bytes,
+            process_exceeded,
+            system_exceeded,
+        ) = self._pressure()
         if not process_exceeded and not system_exceeded:
             return
         self._release_caches()
-        rss_bytes, system_percent, process_exceeded, system_exceeded = self._pressure()
+        (
+            rss_bytes,
+            system_percent,
+            available_bytes,
+            process_exceeded,
+            system_exceeded,
+        ) = self._pressure()
         if process_exceeded or system_exceeded:
+            available_mb = available_bytes / 1024**2
             reason = (
                 f"process added RSS is {max(0, rss_bytes - self.baseline_rss_bytes) / (1024**3):.2f} GiB "
                 f"(budget {self.memory_budget_gb:.2f} GiB), system RAM is "
-                f"{system_percent:.1f}%"
+                f"{system_percent:.1f}% with {available_mb:.0f} MiB available "
+                f"(reserve {self.system_memory_reserve_mb:.0f} MiB)"
             )
             raise StabilityLimitExceeded(
                 f"Inference stopped by the RAM safety guard: {reason}"
@@ -128,7 +162,7 @@ class StabilityGuardian:
             time.sleep(0.002)
 
     def snapshot(self, *, cooldown_remaining: float = 0.0) -> dict:
-        rss_bytes, system_percent, _, _ = self._pressure()
+        rss_bytes, system_percent, available_bytes, _, _ = self._pressure()
         return {
             "process_rss_gb": round(rss_bytes / (1024**3), 3),
             "process_added_rss_gb": round(
@@ -136,6 +170,8 @@ class StabilityGuardian:
             ),
             "memory_budget_gb": round(self.memory_budget_gb, 3),
             "system_memory_percent": round(system_percent, 1),
+            "system_memory_available_mb": round(available_bytes / 1024**2),
+            "system_memory_reserve_mb": round(self.system_memory_reserve_mb),
             "cooldown_remaining_seconds": round(max(0.0, cooldown_remaining), 1),
             "warnings": list(self.warnings),
         }

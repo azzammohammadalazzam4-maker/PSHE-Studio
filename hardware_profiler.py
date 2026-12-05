@@ -7,6 +7,8 @@ from typing import Any
 
 import psutil
 
+from stability_guardian import DEFAULT_SYSTEM_MEMORY_RESERVE_MB
+
 
 def recommended_mode(available_ram_gb: float) -> tuple[str, str]:
     if available_ram_gb < 4:
@@ -20,7 +22,10 @@ def profile_hardware(max_ram_limit_gb: float | None = None) -> dict[str, Any]:
     memory = psutil.virtual_memory()
     total_ram_gb = memory.total / (1024**3)
     available_ram_gb = memory.available / (1024**3)
-    safe_budget_gb = available_ram_gb * 0.65
+    safe_budget_gb = max(
+        0.25,
+        available_ram_gb - DEFAULT_SYSTEM_MEMORY_RESERVE_MB / 1024,
+    )
     mode, mode_label = recommended_mode(available_ram_gb)
 
     try:
@@ -65,6 +70,7 @@ def profile_hardware(max_ram_limit_gb: float | None = None) -> dict[str, Any]:
         "mode": mode,
         "mode_label": mode_label,
         "budget_is_advisory": True,
+        "system_memory_reserve_mb": DEFAULT_SYSTEM_MEMORY_RESERVE_MB,
         "memory_strategy": (
             "mmap-backed loading where supported; no hard process-memory cap "
             "or layer-pinning guarantee"

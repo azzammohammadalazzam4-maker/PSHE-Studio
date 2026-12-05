@@ -86,7 +86,7 @@ def main() -> None:
     )
     parser.add_argument("--skip-threshold", type=float, default=0.015)
     parser.add_argument("--active-column-fraction", type=float, default=0.35)
-    parser.add_argument("--memory-budget-gb", type=float, default=2.0)
+    parser.add_argument("--memory-budget-gb", type=float)
     parser.add_argument("--layer-timeout-seconds", type=float, default=300.0)
     parser.add_argument("--response-timeout-seconds", type=float, default=300.0)
     args = parser.parse_args()
@@ -94,7 +94,7 @@ def main() -> None:
         parser.error("--skip-threshold must be between 0 and 1")
     if not 0 < args.active_column_fraction <= 1:
         parser.error("--active-column-fraction must be in (0, 1]")
-    if args.memory_budget_gb <= 0:
+    if args.memory_budget_gb is not None and args.memory_budget_gb <= 0:
         parser.error("--memory-budget-gb must be positive")
     if args.layer_timeout_seconds <= 0 or args.response_timeout_seconds <= 0:
         parser.error("watchdog timeouts must be positive")
@@ -135,13 +135,13 @@ def main() -> None:
         str(exact_report_path),
         "--index-path",
         str(Path(args.index_path).resolve()),
-        "--memory-budget-gb",
-        str(args.memory_budget_gb),
         "--layer-timeout-seconds",
         str(args.layer_timeout_seconds),
         "--response-timeout-seconds",
         str(args.response_timeout_seconds),
     ]
+    if args.memory_budget_gb is not None:
+        command.extend(["--memory-budget-gb", str(args.memory_budget_gb)])
     if args.reference_logits:
         command.extend(["--reference-logits", args.reference_logits])
     if args.turbo_sparse:

@@ -104,8 +104,9 @@ python run_pshe.py --model_path "C:\path\to\bloom-560m" `
 تقارير التشغيل المؤقتة بعد قراءتها.
 
 تراقب `stability_guardian.py` ذاكرة العملية الإضافية مقارنةً بخط أساس العملية
-وتوقف الاستدلال إذا تجاوزت 85% من ميزانية RAM المحددة، أو بقي استخدام RAM
-النظام عند 90% أو أكثر بعد محاولة جمع القمامة. كما تخفض أولوية عملية الاستدلال
+وتوقف الاستدلال عند بلوغ RAM المتاحة للنظام 200 MiB أو أقل، أو عند تجاوز
+ميزانية RSS الإضافية التي يحددها المستخدم، بعد محاولة جمع القمامة؛ خفض ميزانية
+العملية قد يوقف الطلب قبل حد 200 MiB. كما تخفض أولوية عملية الاستدلال
 وتحاول ترك نواة CPU متاحة للنظام، وتطبق مهلة 300 ثانية لكل طبقة في محرك
 Safetensors. هذه إجراءات احترازية تعاونية وليست ضماناً ضد OOM أو تجمد الجهاز؛
 ولا يستطيع البرنامج قتل استدعاء أصلي عالق داخل مكتبة خارجية بأمان.
@@ -285,12 +286,13 @@ Safetensors and GGUF inference run in disposable child processes with a
 300-second response timeout; temporary inference reports are removed after
 reading.
 
-`stability_guardian.py` checks additional process RSS against 85% of the
-selected RAM budget and aborts if system RAM remains at or above 90% after a
-garbage-collection attempt. It lowers process priority, attempts to reserve one
-CPU core, and checks a 300-second per-layer watchdog on the Safetensors path.
-These are best-effort safeguards, not guarantees against OOM or a frozen
-native library call.
+`stability_guardian.py` permits inference until available system RAM reaches
+the 200 MiB reserve, or the user's separate additional-process-RSS budget is
+exceeded, after a garbage-collection attempt; a lower process budget can stop
+inference before the reserve is reached. It lowers process priority,
+attempts to reserve one CPU core, and checks a 300-second per-layer watchdog
+on the Safetensors path. These are best-effort safeguards, not guarantees
+against OOM or a frozen native library call.
 
 After a response, the browser removes the user prompt from the DOM and request
 history; the server clears parsed request data and deletes temporary reports,
