@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.pshe*
+benchmark_model/
+hologram_core/
+models/
+*.safetensors
+*.gguf
+*.pt

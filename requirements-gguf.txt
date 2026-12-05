@@ -1,0 +1,2 @@
+# Optional GGUF text-generation backend. Core GGUF inspection uses requirements.txt.
+llama-cpp-python>=0.3.36

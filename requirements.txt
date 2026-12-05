@@ -1,0 +1,7 @@
+numpy>=2.0
+scipy>=1.14
+psutil>=5.9
+torch>=2.1
+transformers>=4.43
+safetensors>=0.4
+gguf>=0.10.0
