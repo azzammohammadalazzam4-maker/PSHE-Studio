@@ -1,4 +1,4 @@
-# PSHE Studio — المحرك التنبؤي الهولوغرافي
+# PSHE Studio — The Predictive Holographic Engine
 
 ## Quick start / تشغيل سريع
 
@@ -13,15 +13,11 @@ To optionally download the tested BLOOM-560M checkpoint (about 1.1 GB), run
 `Download-Test-Model.ps1` and confirm the prompt. Then initialize the resulting
 `models\bloom-560m` folder in Studio.
 
-## المبرمج / Programmer
+## Programmer
 
-**محمد حسام العزام (Mohammed Hussam Al-Azzam)** مبرمج يمتلك مجموعة من
-أدوات ومشاريع الذكاء الاصطناعي الكبيرة. ويُعد **PSHE / PSHE Studio** من أبرز
-مشاريعه الهندسية المبتكرة.
-
-**Mohammed Hussam Al-Azzam** is the programmer of a portfolio of
-large-scale AI tools and projects. **PSHE / PSHE Studio** is one of his
-prominent engineering projects.
+**محمد حسام العزام (Mohammed Hussam Al-Azzam)** is the programmer of a
+portfolio of large-scale AI tools and projects. **PSHE / PSHE Studio** is one
+of his prominent engineering projects.
 
 Attribution fingerprint: **Mohammed Hussam Al-Azzam | محمد حسام العزام**.
 The project is available under the permissive MIT License; users may download,
@@ -95,38 +91,43 @@ python run_pshe.py --model_path "C:\path\to\bloom-560m" `
   --skip-threshold 0.015 --active-column-fraction 0.35
 ```
 
-## صمام التهدئة وحماية الاستقرار
+## Cooldown, stability, and request cleanup
 
-يرفض `/api/chat` الطلبات المتزامنة والطلبات خلال **20 ثانية** بعد انتهاء
-المعالجة برمز `429`، ويعيد `remaining_seconds` و`Retry-After`. تعرض الواجهة
-عداداً تنازلياً بالإنجليزية أو العربية. يُشغّل استدلال Safetensors وGGUF في
-عمليات فرعية قابلة للإنهاء عند تجاوز مهلة الاستجابة البالغة 300 ثانية؛ وتُمسح
-تقارير التشغيل المؤقتة بعد قراءتها.
+`/api/chat` rejects overlapping requests and requests made during the
+**20-second post-response cooldown** with HTTP `429`, a `remaining_seconds`
+field, and a `Retry-After` header. The UI shows a live countdown in English or
+Arabic. Safetensors and GGUF inference run in disposable child processes with a
+300-second response timeout; temporary inference reports are removed after
+being read.
 
-تراقب `stability_guardian.py` ذاكرة العملية الإضافية مقارنةً بخط أساس العملية
-وتوقف الاستدلال إذا تجاوزت 85% من ميزانية RAM المحددة، أو بقي استخدام RAM
-النظام عند 90% أو أكثر بعد محاولة جمع القمامة. كما تخفض أولوية عملية الاستدلال
-وتحاول ترك نواة CPU متاحة للنظام، وتطبق مهلة 300 ثانية لكل طبقة في محرك
-Safetensors. هذه إجراءات احترازية تعاونية وليست ضماناً ضد OOM أو تجمد الجهاز؛
-ولا يستطيع البرنامج قتل استدعاء أصلي عالق داخل مكتبة خارجية بأمان.
+`stability_guardian.py` checks additional process RSS against the process
+baseline and aborts inference when it exceeds 85% of the selected RAM budget,
+or when system RAM stays at or above 90% after a garbage-collection attempt.
+It also lowers the inference process priority, tries to leave a CPU core free
+for the system, and applies a 300-second per-layer timeout in the Safetensors
+engine. These are cooperative safeguards, not guarantees against OOM or a
+frozen device; the program cannot safely kill a native call stuck inside an
+external library.
 
-بعد الرد، تُزال رسالة المستخدم من DOM وسجل المتصفح، ويُفرّغ طلب الخادم
-والتقارير المؤقتة وتُستدعى `gc.collect()`. يبقى الرد الحالي ظاهراً حتى بدء
-السؤال التالي. لا يمكن ضمان تصفير بايتات الذاكرة فعلياً: Python والمكتبات
-الأصلية ومخصص الذاكرة ونظام التشغيل قد يحتفظون بصفحات مُحررة. فحص الذاكرة في
-جناح الضغط هو مقارنة RSS ضمن هامش قابل للضبط، وليس إثباتاً رياضياً لـ«صفر
-تسرب».
+After a response, the user message is removed from the DOM and the browser
+history, and the server clears parsed request data and temporary reports before
+calling `gc.collect()`. The current answer stays visible until the next prompt.
+Actual zeroing of memory bytes cannot be guaranteed: Python, native libraries,
+allocators and the OS may retain released pages. The memory check in the stress
+harness is a RSS comparison within a configurable tolerance, not mathematical
+proof of "zero leakage".
 
-لتشغيل جناح الاختبار على خادم محلي ونموذج مهيأ، يستخدم افتراضياً عشرة أسئلة
-عربية وإنجليزية مع انتظار صمام العشرين ثانية بين الطلبات:
+To run the test harness against a local server with a loaded model, it uses ten
+English and Arabic prompts by default, waiting out the 20-second cooldown
+between requests:
 
 ```powershell
 python stress_filter_benchmark.py --base-url http://127.0.0.1:8765
 ```
 
-أو أضف `--model-path "C:\path\to\bloom-560m"` لتهيئة النموذج قبل الاختبار.
-الاختبار يستغرق على الأقل نحو 200 ثانية بسبب فترات التهدئة، إضافةً إلى زمن
-التوليد. هامش RSS الافتراضي 128 MiB ويمكن ضبطه عبر
+Add `--model-path "C:\path	oloom-560m"` to load the model before testing.
+The test takes at least about 200 seconds because of the cooldown periods,
+plus generation time. The default RSS tolerance is 128 MiB and can be set with
 `--memory-tolerance-mb`.
 
 ## Device profile and RAM setting
