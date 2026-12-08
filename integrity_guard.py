@@ -9,8 +9,7 @@ from pathlib import Path
 FOUNDER_IDENTITY = "Mohammed Hussam Al-Azzam | محمد حسام العزام"
 FOUNDER_SHA256 = "ed76f14a4c0a759ecb435819d13d51f644bcf94ef717d32186e852469147f608"
 BRAND_LINE = (
-    "PSHE Studio — Founded & Engineered by Mohammed Hussam Al-Azzam "
-    "(محمد حسام العزام) & Team"
+    "PSHE Studio — Programmed by محمد حسام العزام (Muhammad Husam Al-Azzam)"
 )
 UI_BRAND_MARKER = BRAND_LINE.replace("&", "&amp;")
 

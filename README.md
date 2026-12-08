@@ -13,13 +13,13 @@ To optionally download the tested BLOOM-560M checkpoint (about 1.1 GB), run
 `Download-Test-Model.ps1` and confirm the prompt. Then initialize the resulting
 `models\bloom-560m` folder in Studio.
 
-## المؤسس ورئيس فريق التطوير / Founder & Lead Architect
+## المبرمج / Programmer
 
-**محمد حسام العزام (Mohammed Hussam Al-Azzam)** طالب ومطور يمتلك مجموعة من
+**محمد حسام العزام (Mohammed Hussam Al-Azzam)** مبرمج يمتلك مجموعة من
 أدوات ومشاريع الذكاء الاصطناعي الكبيرة. ويُعد **PSHE / PSHE Studio** من أبرز
 مشاريعه الهندسية المبتكرة.
 
-**Mohammed Hussam Al-Azzam** is a student and developer with a portfolio of
+**Mohammed Hussam Al-Azzam** is the programmer of a portfolio of
 large-scale AI tools and projects. **PSHE / PSHE Studio** is one of his
 prominent engineering projects.
 
@@ -28,7 +28,7 @@ The project is available under the permissive MIT License; users may download,
 use, modify, and redistribute it while retaining the copyright and permission
 notice as required by that license.
 
-**PSHE Studio — Founded & Engineered by Mohammed Hussam Al-Azzam (محمد حسام العزام) & Team**
+**PSHE Studio — Programmed by محمد حسام العزام (Muhammad Husam Al-Azzam)**
 
 PSHE is an experimental, disk-backed inference prototype. Its direct loader
 builds selected Hugging Face model structures on PyTorch's `meta` device, reads

@@ -1,15 +1,14 @@
 # Authors and attribution
 
-## Founder & Lead Architect / المؤسس ورئيس فريق التطوير
+## Programmer / المبرمج
 
-**محمد حسام العزام (Mohammed Hussam Al-Azzam)** is the founder and lead
-architect of **PSHE — Predictive Speculative-Holographic Engine** and
+**محمد حسام العزام (Mohammed Hussam Al-Azzam)** is the programmer of **PSHE — Predictive Speculative-Holographic Engine** and
 **PSHE Studio**. Contributions from the development team are welcome and may
 be credited in their respective changes.
 
 Author identity: **Mohammed Hussam Al-Azzam | محمد حسام العزام**.
 
-**محمد حسام العزام** هو مؤسس ومهندس مشروع **PSHE** وواجهة **PSHE Studio**.
+**محمد حسام العزام** هو مبرمج مشروع **PSHE** وواجهة **PSHE Studio**.
 نرحّب بمساهمات فريق التطوير، مع حفظ نسبة كل مساهمة إلى أصحابها.
 
 The project is distributed under the MIT License. Users may download, use,
